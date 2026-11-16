@@ -27,6 +27,7 @@ flowchart LR
 3. **Bone regularisation.** MediaPipe's joint positions jitter, so fingers look rubbery. Each finger is rebuilt by forward kinematics with the **median bone lengths** (per hand, scaled by its own size), keeping the measured bone directions.
 4. **Contacts.** For two-handed letters, the in-plane distance between every pair of joints (one per hand) is computed across all candidates; pairs whose **median skin gap** is below 0.30 hand sizes are contacts (at most 4, distinct joints). Only the image-plane distance is used, because MediaPipe's *z* is relative to each hand's own wrist and the depth offset between hands is unobservable.
 5. **Touch** — see [Geometric transformations](geometric-transformations).
+6. **Letter P.** The detected P pose is unusable (both hands are detected as right hands, the stem index lies sideways and the ring hand is upside down), so `src/avatar/fix_p.py` composes it from two reliable detected hands: the stem hand of D, turned so the index is exactly vertical, and the thumb-index ring hand of B, turned upright with its palm facing the stem and placed so that the ring touches the stem tip. The pose is marked `"source": "composed"` in `poses.json`.
 
 ## Hand modes
 

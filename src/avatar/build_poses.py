@@ -168,6 +168,8 @@ def main():
         w.writerow(["letter", "hands", "candidates", "contacts", "mean_abs_gap_raw", "mean_abs_gap_touched"])
         w.writerows(rows)
     print(f"saved {OUT}  ({OUT.stat().st_size/1024:.0f} KB)")
+    from src.avatar import fix_p                 # P: the detected pose is unusable, compose it from D and B
+    fix_p.main()
 
 
 if __name__ == "__main__":
