@@ -8,6 +8,7 @@
  */
 import { drawHud, drawSkeleton, containRect } from '/static/js/hud.js';
 import { BrowserTracker } from '/static/js/tracker.js';
+import { API, WS_BASE } from '/static/js/config.js';
 
 const MAX_IN_FLIGHT = 4;
 
@@ -38,7 +39,7 @@ export class Live {
         if (opts.browserTracking !== false) {
             try {
                 this.msg.textContent = 'Loading hand tracker…';
-                const info = await (await fetch('/api/info')).json();
+                const info = await (await fetch(API + '/api/info')).json();
                 this.tracker = await new BrowserTracker({ mode: opts.trackerMode || 'video', recover: mode === 'static' && !!info.static_recover }).init();
                 this.path = 'browser';
             } catch (e) { console.warn('browser tracker unavailable, falling back to server tracking', e); this.tracker = null; }
@@ -54,8 +55,7 @@ export class Live {
 
     connect() {
         return new Promise((res, rej) => {
-            const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-            this.ws = new WebSocket(`${proto}://${location.host}/ws/live?mode=${this.mode}`);
+                        this.ws = new WebSocket(`${WS_BASE}/ws/live?mode=${this.mode}`);
             this.ws.binaryType = 'arraybuffer';
             this.ws.onopen = () => res();
             this.ws.onerror = () => rej(new Error('websocket error'));

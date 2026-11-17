@@ -1,0 +1,11 @@
+# Back end only (Render). Install CPU torch first: pip install torch --index-url https://download.pytorch.org/whl/cpu
+numpy
+scipy
+scikit-learn
+mediapipe>=0.10
+opencv-python-headless
+starlette>=0.40
+uvicorn>=0.30
+python-multipart
+websockets
+tqdm

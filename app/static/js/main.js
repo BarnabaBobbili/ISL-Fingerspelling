@@ -1,4 +1,5 @@
 /* App shell: hash router, theme toggle, mobile menu, server status. Views are loaded lazily. */
+import { API } from '/static/js/config.js';
 import { $, $$, hydrateIcons, icon, setTheme, currentTheme } from '/static/js/ui.js';
 
 const TITLES = { home: 'ISL fingerspelling — recognition and generation', recognise: 'Recognise · ISL fingerspelling', sign: 'Sign · ISL fingerspelling', alphabet: 'Alphabet · ISL fingerspelling', results: 'Results · ISL fingerspelling', docs: 'Documentation · ISL fingerspelling' };
@@ -38,7 +39,7 @@ function initTheme() {
 async function pollStatus() {
     const s = $('status'), label = s.querySelector('span');
     try {
-        const d = await (await fetch('/api/info')).json();
+        const d = await (await fetch(API + '/api/info')).json();
         s.className = 'status ' + (d.ready ? 'ok' : ''); label.textContent = d.ready ? 'models ready' : 'loading models…';
         $('foot-models').textContent = `static: ${d.static_model} · continuous: ${d.continuous_model || (d.continuous_available ? 'available' : 'not installed')}`;
         if (!d.ready) setTimeout(pollStatus, 1500);

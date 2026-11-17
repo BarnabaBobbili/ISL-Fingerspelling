@@ -1,5 +1,6 @@
 /* Recognise: live camera (browser tracking) and video-file analysis. */
 import { $, speak, copyText, toast } from '/static/js/ui.js';
+import { API } from '/static/js/config.js';
 import { Live } from '/static/js/live.js';
 import { drawHud, drawSkeleton, containRect } from '/static/js/hud.js';
 
@@ -41,10 +42,10 @@ async function handleFile(f) {
     const v = $('up-video'); v.src = URL.createObjectURL(f); $('up-stagewrap').hidden = false; up = null;
     const fd = new FormData(); fd.append('file', f); fd.append('mode', $('up-mode').value);
     let job;
-    try { const r = await fetch('/api/video', { method: 'POST', body: fd }); if (!r.ok) throw new Error((await r.json()).detail); job = (await r.json()).job; }
+    try { const r = await fetch(API + '/api/video', { method: 'POST', body: fd }); if (!r.ok) throw new Error((await r.json()).detail); job = (await r.json()).job; }
     catch (e) { setProg(0, 'Could not upload: ' + e.message); return; }
     const poll = async () => {
-        const d = await (await fetch('/api/job/' + job)).json();
+        const d = await (await fetch(API + '/api/job/' + job)).json();
         if (d.status === 'error') return setProg(0, 'Analysis failed: ' + d.error);
         if (d.status === 'done') { setProg(1, 'done'); return showResult(d.result); }
         setProg(d.progress || 0, d.status === 'queued' ? 'waiting in queue…' : `analysing ${Math.round((d.progress || 0) * 100)} %`);
@@ -60,12 +61,12 @@ function showResult(res) {
     const strip = $('up-strip'); strip.innerHTML = '';
     res.letters.forEach(l => {
         const b = document.createElement('button'); b.className = 'kf'; b.type = 'button';
-        b.innerHTML = `<img src="${res.base}${l.thumb}" alt="Key frame for ${l.letter}"><div><b>${l.letter}</b><small>${(l.conf * 100).toFixed(0)}% · ${l.t.toFixed(1)}s</small></div>`;
+        b.innerHTML = `<img src="${API}${res.base}${l.thumb}" alt="Key frame for ${l.letter}"><div><b>${l.letter}</b><small>${(l.conf * 100).toFixed(0)}% · ${l.t.toFixed(1)}s</small></div>`;
         b.onclick = () => { const v = $('up-video'); v.currentTime = l.t; v.pause(); };
         strip.appendChild(b);
     });
     $('up-keyframes-card').hidden = !res.letters.length;
-    if (res.annotated) { const a = $('up-dl'); a.href = res.base + res.annotated; a.download = 'annotated_' + res.annotated; a.hidden = false; }
+    if (res.annotated) { const a = $('up-dl'); a.href = API + res.base + res.annotated; a.download = 'annotated_' + res.annotated; a.hidden = false; }
     const j = $('up-json'); j.href = URL.createObjectURL(new Blob([JSON.stringify(res)], { type: 'application/json' })); j.hidden = false;
     overlayLoop();
 }

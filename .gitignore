@@ -50,3 +50,6 @@ resume.tex
 M.Tech Sem3 Thesis*/
 *.aux
 *.log
+
+# ---- Hugging Face Space staging folder ----
+/hf_space/

@@ -20,6 +20,7 @@ Endpoints
 import argparse
 import json
 import mimetypes
+import os
 import re
 import shutil
 import sys
@@ -33,6 +34,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
@@ -320,8 +323,13 @@ class RevalidatedFiles(StaticFiles):
 DOCS_BUILD = Path(__file__).parent / "docs_build"          # Docusaurus output (npm run build:app in docs-site)
 _docs_routes = [Mount("/docs", StaticFiles(directory=DOCS_BUILD, html=True), name="docs")] if DOCS_BUILD.exists() else []
 
+# When the front end is hosted elsewhere (Vercel), list its origin(s) in ISL_ALLOW_ORIGINS, comma separated.
+_origins = [o.strip().rstrip("/") for o in os.environ.get("ISL_ALLOW_ORIGINS", "").split(",") if o.strip()]
+_middleware = [Middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST"], allow_headers=["*"])] if _origins else []
+
 app = Starlette(
     lifespan=lifespan,
+    middleware=_middleware,
     routes=[
         Route("/", index),
         Route("/api/info", info),
