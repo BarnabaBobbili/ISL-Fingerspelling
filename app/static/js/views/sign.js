@@ -4,12 +4,17 @@ import { Avatar } from '/static/js/avatar.js';
 
 let av = null, wired = false, current = '', recorder = null;
 
-const clean = t => t.toUpperCase().replace(/[^A-Z ]/g, '');
+const clean = t => t.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
+
+function playback(active = false, paused = false) {
+    $('sg-pause').disabled = !active;
+    $('sg-pause').textContent = paused ? 'Resume' : 'Pause';
+}
 
 function renderChips() {
     const t = clean($('sg-text').value);
     $('sg-chips').innerHTML = [...t].map((c, i) => c === ' ' ? '<span class="chip sp" aria-hidden="true">·</span>' : `<button type="button" class="chip" data-i="${i}" data-c="${c}">${c}</button>`).join('');
-    $$('#sg-chips .chip[data-c]').forEach(ch => ch.onclick = () => { av.showLetter(ch.dataset.c); setLetter(ch.dataset.c, t, +ch.dataset.i); });
+    $$('#sg-chips .chip[data-c]').forEach(ch => ch.onclick = () => { playback(); av.showLetter(ch.dataset.c); setLetter(ch.dataset.c, t, +ch.dataset.i); });
 }
 
 function setLetter(ch, text, idx = -1) {
@@ -22,12 +27,13 @@ function setLetter(ch, text, idx = -1) {
 }
 
 function play(text) {
-    const t = clean(text); if (!t.trim()) { toast('Type some letters first'); return; }
-    speechSynthesis.cancel(); av.start();
+    const t = clean(text); if (!t.trim()) { toast('Type some letters or numbers first'); return; }
+    if ([...t].some(c => c !== ' ' && !av.info(c))) { toast('Digit poses are unavailable'); return; }
+    renderChips(); playback(true); speechSynthesis.cancel(); av.start();
     av.play(t, {
         speed: +$('sg-speed').value,
         onItem: it => { if (it.ch && it.ch !== ' ') { setLetter(it.ch, t, it.idx); if ($('sg-speak').checked) speak(it.ch, 1.1); } else if (it.end) setLetter('', t, t.length); },
-        onDone: () => { if (recorder && recorder.state === 'recording') toggleRecord(); },
+        onDone: () => { playback(); if (recorder && recorder.state !== 'inactive') toggleRecord(); },
     });
 }
 
@@ -43,7 +49,7 @@ function dictate() {
 
 function toggleRecord() {
     const b = $('sg-rec');
-    if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+    if (recorder && recorder.state !== 'inactive') { recorder.stop(); return; }
     if (!window.MediaRecorder) { toast('Recording is not supported in this browser'); return; }
     const chunks = [];
     recorder = new MediaRecorder($('av-canvas').captureStream(30), { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
@@ -57,14 +63,22 @@ function toggleRecord() {
 }
 
 async function init() {
-    av = new Avatar($('av-canvas'));
+    av = new Avatar($('av-canvas'), { digits: true });
     await av.load();
     const apply = () => { av.useTouched = $('sg-touch').checked; av.showMarkers = $('sg-markers').checked; av.showSkeleton = $('sg-skel').checked; };
     ['sg-touch', 'sg-markers', 'sg-skel'].forEach(id => $(id).onchange = () => { apply(); if (current && !av.seq) av.showLetter(current); });
     $('sg-skin').onchange = e => av.setSkin(e.target.value);
     $('sg-text').oninput = renderChips;
     $('sg-play').onclick = () => play($('sg-text').value);
-    $('sg-stop').onclick = () => { av.stop(); speechSynthesis.cancel(); setLetter('', ''); };
+    $('sg-pause').onclick = () => {
+        const paused = av.togglePlayback();
+        playback(!!av.seq, paused);
+        if (paused) {
+            speechSynthesis.cancel();
+            if (recorder?.state === 'recording') recorder.pause();
+        } else if (recorder?.state === 'paused') recorder.resume();
+    };
+    $('sg-stop').onclick = () => { playback(); av.stop(); speechSynthesis.cancel(); setLetter('', ''); if (recorder && recorder.state !== 'inactive') recorder.stop(); };
     $('sg-mic').onclick = dictate; $('sg-rec').onclick = toggleRecord;
     $$('[data-view-preset]').forEach(b => b.onclick = () => { av.setView(b.dataset.viewPreset); $$('[data-view-preset]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
     apply(); renderChips();

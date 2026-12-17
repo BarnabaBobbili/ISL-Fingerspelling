@@ -10,7 +10,7 @@ import { drawHud, drawSkeleton, containRect } from '/static/js/hud.js';
 import { BrowserTracker } from '/static/js/tracker.js';
 import { API, WS_BASE } from '/static/js/config.js';
 
-const MAX_IN_FLIGHT = 4;
+const MAX_IN_FLIGHT = 2;
 
 export class Live {
     constructor({ canvas, msg, onText, onMetrics }) {
@@ -30,9 +30,10 @@ export class Live {
 
     async start(mode, opts = {}) {
         this.mode = mode; this.reset();
+        this.state = { status: 'no_hand', text: '' }; this.hands = [];
         this.msg.textContent = 'Opening camera…'; this.msg.classList.remove('hidden');
         try {
-            this.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' }, audio: false });
+            this.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: mode === 'continuous' ? 640 : 1280 }, height: { ideal: mode === 'continuous' ? 480 : 720 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false });
         } catch (e) { this.msg.textContent = 'Camera unavailable: ' + e.message; throw e; }
         this.video.srcObject = this.stream; await this.video.play();
         this.tracker = null; this.path = 'jpeg';
@@ -40,7 +41,11 @@ export class Live {
             try {
                 this.msg.textContent = 'Loading hand tracker…';
                 const info = await (await fetch(API + '/api/info')).json();
-                this.tracker = await new BrowserTracker({ mode: opts.trackerMode || 'video', recover: mode === 'static' && !!info.static_recover }).init();
+                this.tracker = await new BrowserTracker({
+                    mode: opts.trackerMode || 'video',
+                    delegate: opts.delegate || 'GPU',
+                    recover: ['static', 'enhanced'].includes(mode) && !!info.static_recover,
+                }).init();
                 this.path = 'browser';
             } catch (e) { console.warn('browser tracker unavailable, falling back to server tracking', e); this.tracker = null; }
         }
@@ -48,14 +53,14 @@ export class Live {
         this.grab.width = Math.round(vw * sc); this.grab.height = Math.round(vh * sc);
         await this.connect();
         this.running = true; this.msg.classList.add('hidden');
-        this.draw();
+        this.draw(this.ws);
         if (this.tracker) this.trackLoop(); else this.sendJpeg();
         return this.path;
     }
 
     connect() {
         return new Promise((res, rej) => {
-                        this.ws = new WebSocket(`${WS_BASE}/ws/live?mode=${this.mode}`);
+            this.ws = new WebSocket(`${WS_BASE}/ws/live?mode=${this.mode}`);
             this.ws.binaryType = 'arraybuffer';
             this.ws.onopen = () => res();
             this.ws.onerror = () => rej(new Error('websocket error'));
@@ -78,21 +83,37 @@ export class Live {
 
     /* ---------------------------------------------------------- browser-tracking path */
     trackLoop() {
-        const v = this.video;
+        const v = this.video, socket = this.ws;
+        let lastTime = -1;
+        // A detached camera video can stop firing video callbacks even while
+        // the preview canvas renders. Fall back to polling its playback clock.
+        let lastCallback = performance.now();
         const step = (now) => {
-            if (!this.running) return;
+            if (!this.running || this.ws !== socket || socket.readyState !== 1) return;
+            const t = v.currentTime;
+            // Skip duplicate frames and avoid running MediaPipe when the server is behind.
+            if (t - lastTime < 1 / 45 || this.inFlight >= MAX_IN_FLIGHT || v.readyState < 2) return;
+            lastTime = t;
             const r = this.tracker.detect(v, now);
             this.hands = r.hands.map(h => h.map(p => [p[0], p[1]]));
             this.trackMs = 0.85 * this.trackMs + 0.15 * r.ms;
-            if (this.ws.readyState === 1 && this.inFlight < MAX_IN_FLIGHT) {
-                this.sentAt.set(this.n, performance.now()); this.inFlight++;
-                this.ws.send(JSON.stringify({ type: 'lm', t: now / 1000, w: v.videoWidth, h: v.videoHeight,
-                    hands: r.hands.map(h => h.map(p => [+p[0].toFixed(5), +p[1].toFixed(5), +p[2].toFixed(5)])) }));
-                this.n++;
-            }
-            if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+            this.sentAt.set(this.n++, performance.now()); this.inFlight++;
+            socket.send(JSON.stringify({ type: 'lm', t, w: v.videoWidth, h: v.videoHeight,
+                hands: r.hands.map(h => h.map(p => [+p[0].toFixed(5), +p[1].toFixed(5), +p[2].toFixed(5)])) }));
         };
-        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+        const onVideo = now => {
+            if (!this.running || this.ws !== socket) return;
+            lastCallback = now;
+            v.requestVideoFrameCallback(onVideo);
+            step(now);
+        };
+        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onVideo);
+        const poll = now => {
+            if (!this.running || this.ws !== socket) return;
+            requestAnimationFrame(poll);
+            if (!v.requestVideoFrameCallback || now - lastCallback > 150) step(now);
+        };
+        requestAnimationFrame(poll);
     }
 
     /* ---------------------------------------------------------- JPEG fallback path */
@@ -100,13 +121,14 @@ export class Live {
         if (!this.running || this.busy || !this.ws || this.ws.readyState !== 1) return;
         this.busy = true;
         const g = this.grab.getContext('2d'); g.drawImage(this.video, 0, 0, this.grab.width, this.grab.height);
-        this.grab.toBlob(b => b && b.arrayBuffer().then(buf => this.ws.readyState === 1 && this.ws.send(buf)), 'image/jpeg', 0.82);
+        const socket = this.ws;
+        this.grab.toBlob(b => b && b.arrayBuffer().then(buf => socket.readyState === 1 && socket.send(buf)), 'image/jpeg', 0.82);
     }
 
     cmd(name) { this.ws && this.ws.readyState === 1 && this.ws.send(JSON.stringify({ cmd: name })); }
 
-    draw() {
-        if (!this.running) return;
+    draw(socket) {
+        if (!this.running || socket !== this.ws) return;
         const { ctx, c, video } = this, W = c.width, H = c.height;
         ctx.fillStyle = '#05070f'; ctx.fillRect(0, 0, W, H);
         const r = containRect(video.videoWidth || 16, video.videoHeight || 9, W, H);
@@ -116,13 +138,19 @@ export class Live {
         ctx.restore();
         if (this.skeleton) drawSkeleton(ctx, this.hands, r, this.mirror);
         drawHud(ctx, W, H, this.state);
-        requestAnimationFrame(() => this.draw());
+        requestAnimationFrame(() => this.draw(socket));
     }
 
     stop() {
         this.running = false;
+        this.tracker?.lm?.close();
+        if (this.tracker?.lmImg && this.tracker.lmImg !== this.tracker.lm) this.tracker.lmImg.close();
+        this.tracker = null;
         this.stream && this.stream.getTracks().forEach(t => t.stop());
-        this.ws && this.ws.close();
+        if (this.ws) {
+            this.ws.onmessage = this.ws.onclose = null;
+            this.ws.close();
+        }
         this.msg.classList.remove('hidden'); if (!this.msg.textContent.startsWith('Camera') && !this.msg.textContent.includes('unavailable')) this.msg.innerHTML = 'Camera stopped. Press <b>Start camera</b> to begin';
     }
 }

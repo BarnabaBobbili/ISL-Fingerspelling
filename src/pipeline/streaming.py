@@ -83,6 +83,7 @@ class StreamingSession:
         self.word = ""                      # committed letters of the current word
         self.tent = []                      # [(char, prob)] tentative tail
         self.feats = []                     # features of grid frames in the window
+        self.pending = []                   # delay trunk work until a decode is due
         self.base = 0                       # absolute index of feats[0]
         self.n = 0                          # absolute index of the next grid frame
         self.boundary = -1                  # letters peaking at/before this absolute frame are final
@@ -108,6 +109,11 @@ class StreamingSession:
 
     # ---------------------------------------------------------------- decoding
     def _decode(self, final: bool = False):
+        if self.pending:
+            coords, flags, motion = zip(*self.pending)
+            static = F.static_part(self.m.trunk, self.m.temp, np.stack(coords), np.stack(flags))
+            self.feats.extend(np.concatenate([static, np.stack(motion)], axis=1))
+            self.pending.clear()
         self.lp = self.m.log_probs(np.stack(self.feats))
         W = len(self.feats)
         tent, open_tail = [], False
@@ -134,7 +140,7 @@ class StreamingSession:
         self.since = 0
 
     def _end_word(self):
-        if len(self.feats) >= 2:
+        if len(self.feats) + len(self.pending) >= 2:
             self._decode(final=True)
         if self.word:
             self.done += self.word.upper() + " "
@@ -153,18 +159,17 @@ class StreamingSession:
                 self.prev = None
                 continue
             pq, ppr = (self.prev if self.prev is not None else (None, None))
-            feat = np.concatenate([F.static_part(self.m.trunk, self.m.temp, q[None], pr[None]),
-                                   F.motion_part(q[None], pr[None], pq, ppr)], axis=1)[0]
+            motion = F.motion_part(q[None], pr[None], pq, ppr)[0]
+            self.pending.append((q, pr, motion))
             self.prev = (q, pr)
-            self.feats.append(feat)
             self.n += 1
             self.since += 1
         if present.any():
             self.last_hand_t = t
             out["status"] = "reading"
-            if self.since >= self.every and len(self.feats) >= self.min_frames:
+            if self.since >= self.every and self.n >= self.min_frames:
                 self._decode()
-        elif self.feats and self.last_hand_t is not None and t - self.last_hand_t >= self.gap_s:
+        elif self.n and self.last_hand_t is not None and t - self.last_hand_t >= self.gap_s:
             self._end_word()
             out["event"] = {"type": "word"}
         out["letter"], out["conf"] = self.last
@@ -177,6 +182,6 @@ class StreamingSession:
 
     def flush(self) -> str:
         """finish the current word (end of a clip) and return the full text."""
-        if self.feats:
+        if self.n:
             self._end_word()
         return self.done

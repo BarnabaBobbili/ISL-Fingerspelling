@@ -23,6 +23,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
+from src.pipeline.hands import retry_digit
 from src.pipeline.hold import Recognizer, HoldConfig  # noqa: E402
 from src.pipeline.overlay import draw_hud  # noqa: E402
 
@@ -77,7 +78,7 @@ def analyze_static(path, tracker, clf, out_dir, cfg: HoldConfig = None, write_vi
     out_dir.mkdir(parents=True, exist_ok=True)
     cap, fps = _open(path)
     n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
-    rcg = Recognizer(cfg or HoldConfig())
+    rcg = Recognizer(cfg or HoldConfig(), symbols=clf.symbols)
     frames, wr, wr_name = [], None, None
     idx, t0 = 0, time.time()
     W = H = 0
@@ -90,7 +91,10 @@ def analyze_static(path, tracker, clf, out_dir, cfg: HoldConfig = None, write_vi
             if write_video:
                 wr, wr_name = _writer(out_dir, fps, (W, H))
         rec = tracker(frame, flip=flip)
-        probs = clf.predict(rec)
+        if clf.mode == 'digits':
+            frame = cv2.flip(frame, 1) if flip else frame
+            rec = retry_digit(frame, tracker, rec)
+        probs = clf.predict(rec, frame) if clf.mode == 'digits' else clf.predict(rec)
         st = rcg.step(rec, probs, idx / fps, idx)
         frames.append({"f": idx, "t": round(idx / fps, 3), "letter": st["letter"],
                        "conf": round(st["conf"], 3), "status": st["status"], "text": st["text"],
@@ -106,6 +110,6 @@ def analyze_static(path, tracker, clf, out_dir, cfg: HoldConfig = None, write_vi
     letters = [{"letter": l, "conf": round(c, 3), "frame": int(f), "t": round(t, 3)}
                for l, c, f, t in rcg.letters]
     save_keyframes(path, letters, out_dir)
-    return {"mode": "static", "fps": fps, "n_frames": idx, "duration": round(idx / fps, 2),
+    return {"mode": clf.mode, "fps": fps, "n_frames": idx, "duration": round(idx / fps, 2),
             "width": W, "height": H, "text": rcg.text.strip(), "letters": letters,
             "frames": frames, "annotated": wr_name, "elapsed": round(time.time() - t0, 1)}

@@ -21,14 +21,20 @@ function tab(which) {
 
 /* ------------------------------------------------------------------ live */
 function hintFor(mode) {
-    $('live-hint').textContent = mode === 'continuous'
+    $('live-hint').textContent = mode === 'digits'
+        ? 'Hold one digit still at a time. Lower your hand between repeats. Switch to letters for similar signs such as 0/O, 1/I and 2/V.'
+        : mode === 'continuous'
         ? 'Spell at a natural pace and lower the hands out of view briefly between words. Letters in grey are still tentative.'
         : 'Hold each letter still for about a third of a second. To repeat a letter, lower the hands slightly in between.';
 }
 async function startLive() {
     $('live-start').disabled = true;
     try { await live.start($('live-mode').value); $('live-stop').disabled = false; }
-    catch { $('live-start').disabled = false; }
+    catch (err) {
+        live.stop();
+        $('live-msg').textContent = 'Camera unavailable: ' + err.message;
+        $('live-start').disabled = false;
+    }
 }
 function stopLive() { live.stop(); $('live-start').disabled = false; $('live-stop').disabled = true; }
 
@@ -56,8 +62,8 @@ async function handleFile(f) {
 
 function showResult(res) {
     up = res;
-    readout($('up-text'), res.text, '', 'No letters found');
-    $('up-meta').innerHTML = `<span>${res.mode === 'continuous' ? 'flowing' : 'held letters'}</span><span>letters <b>${res.letters.length}</b></span><span>${res.duration}s</span><span>took <b>${res.elapsed}s</b></span>`;
+    readout($('up-text'), res.text, '', 'No signs found');
+    $('up-meta').innerHTML = `<span>${res.mode === 'continuous' ? 'flowing' : res.mode === 'digits' ? 'held digits' : 'held letters'}</span><span>signs <b>${res.letters.length}</b></span><span>${res.duration}s</span><span>took <b>${res.elapsed}s</b></span>`;
     const strip = $('up-strip'); strip.innerHTML = '';
     res.letters.forEach(l => {
         const b = document.createElement('button'); b.className = 'kf'; b.type = 'button';

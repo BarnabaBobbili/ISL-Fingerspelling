@@ -13,6 +13,7 @@ import torch
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from src.models.dh_gat_v2 import DHGATv2  # noqa: E402
+from src.models.gesture import GestureNet, SYMBOLS, crop, fuse
 from src.pipeline.hands import to_px  # noqa: E402
 
 LETTERS = [chr(65 + i) for i in range(26)]
@@ -23,6 +24,9 @@ DEFAULT_CKPT = ROOT / "checkpoints" / "dh_gat_v2_main_r.pt"
 
 
 class StaticClassifier:
+    mode = 'static'
+    symbols = SYMBOLS[:26]
+
     def __init__(self, ckpt: Path = None, device: str = "cpu"):
         ckpt = Path(ckpt or DEFAULT_CKPT)
         self.recover = ckpt.stem.endswith("_r")          # which tracker mode this model expects
@@ -52,3 +56,31 @@ class StaticClassifier:
                                         torch.from_numpy(present[i:i + bs]))
             out.append(torch.softmax(lg / self.temperature, -1).numpy())
         return np.concatenate(out) if out else np.zeros((0, 26), np.float32)
+
+
+class HeldClassifier:
+    """Explicit vocabulary avoids conflating visually equivalent poses."""
+    def __init__(self, mode, letters=None):
+        if mode not in ("digits", "enhanced") or (mode == "enhanced" and letters is None):
+            raise ValueError(mode)
+        self.mode, self.letters = mode, letters
+        self.symbols = SYMBOLS[26:] if mode == "digits" else SYMBOLS[:26]
+        ck = torch.load(ROOT / "checkpoints/gesture.pt", map_location="cpu", weights_only=True)
+        if ck["symbols"] != SYMBOLS or ck["holdout"]:
+            raise ValueError("Unexpected gesture checkpoint")
+        self.model = GestureNet().eval()
+        self.model.load_state_dict(ck["state"])
+
+    @torch.inference_mode()
+    def predict(self, rec, frame=None):
+        if not rec["present"].any():
+            return None
+        px = to_px(rec)
+        logits = self.model(torch.from_numpy(px[None]), torch.from_numpy(rec["present"][None]))
+        if self.mode == "enhanced":
+            return (self.letters.predict(rec) + logits[:, :26].softmax(-1)[0].numpy()) / 2
+        shape = logits[:, 26:]
+        if frame is None:
+            return shape.softmax(-1)[0].numpy()
+        patch = torch.from_numpy(crop(frame, px, rec["present"])).permute(2, 0, 1)[None]
+        return fuse(shape, self.model.appearance(patch)[:, 26:])[0].numpy()

@@ -46,7 +46,7 @@ class ContinuousModel:
         ck = torch.load(Path(path or CKPT), map_location="cpu", weights_only=False)
         return cls(ck, trunk_ckpt)
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def log_probs(self, feats: np.ndarray) -> np.ndarray:
         """(T, 351) raw features -> (T, 27) log-probabilities."""
         x = (torch.from_numpy(feats[:, self.cols]).float() - self.mean) / self.std
@@ -59,7 +59,7 @@ class ContinuousModel:
 
 # ─────────────────────────────────────────────────────────────────────────────
 def analyze_continuous(path, tracker, out_dir, model: ContinuousModel = None, progress_cb=None,
-                       write_video: bool = True) -> dict:
+                       write_video: bool = True, beam: bool = False) -> dict:
     model = model or ContinuousModel.load()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -84,7 +84,7 @@ def analyze_continuous(path, tracker, out_dir, model: ContinuousModel = None, pr
     px = np.stack([F.to_px(r["lm"], r["wh"]) for r in recs])
     present = np.stack([r["present"] for r in recs])
     lp = model.log_probs(model.video_features(px, present))
-    found = ctc.greedy_with_pos(lp)                                   # [(char, frame, prob)]
+    found = ctc.prefix_beam_with_pos(lp) if beam else ctc.greedy_with_pos(lp)                                   # [(char, frame, prob)]
     letters = [{"letter": c.upper(), "conf": round(p, 3), "frame": int(f), "t": round(f / fps, 3)}
                for c, f, p in found]
 

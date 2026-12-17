@@ -8,12 +8,12 @@ Web back end for the ISL fingerspelling demo (Starlette + uvicorn).
 
 Endpoints
   GET  /                      single-page app (app/static/index.html)
-  WS   /ws/live?mode=static|continuous
+  WS   /ws/live?mode=static|enhanced|digits|continuous
                               webcam frames in (binary JPEG), recognition state out (JSON)
   POST /api/video             upload a video (multipart: file, mode) -> {job}
   GET  /api/job/{id}          progress / result of an upload job
   GET  /api/info              model + system information, supported characters
-  POST /api/text2sign         {"text": "..."} -> letters to sign (A-Z, spaces kept as pauses)
+  POST /api/text2sign         {"text": "..."} -> signs (A-Z and 0-9, spaces kept as pauses)
   GET  /jobs/{id}/...         files of a finished job (original video, keyframes, annotated video)
 """
 
@@ -32,6 +32,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import cv2
+import torch
 import numpy as np
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -45,8 +46,8 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from src.pipeline.hands import HandTracker  # noqa: E402
-from src.pipeline.classifier import StaticClassifier  # noqa: E402
+from src.pipeline.hands import HandTracker, retry_digit  # noqa: E402
+from src.pipeline.classifier import StaticClassifier, HeldClassifier  # noqa: E402
 from src.pipeline.hold import Recognizer  # noqa: E402
 from src.pipeline.video import analyze_static  # noqa: E402
 
@@ -88,6 +89,16 @@ class Engine:
     clf = None
     cont = None
     cont_error = None
+    held = {}
+
+    @classmethod
+    def classifier(cls, mode):
+        if mode == "static":
+            return cls.clf
+        with cls._lock:
+            if mode not in cls.held:
+                cls.held[mode] = HeldClassifier(mode, cls.clf)
+            return cls.held[mode]
 
     @classmethod
     def load(cls):
@@ -113,6 +124,7 @@ class Engine:
 
 @asynccontextmanager
 async def lifespan(_app):
+    torch.set_num_threads(int(os.environ.get("ISL_THREADS", "1")))
     threading.Thread(target=Engine.load, daemon=True).start()     # warm the models in the background
     yield
 
@@ -132,7 +144,7 @@ def _rec_from_packet(msg: dict) -> dict:
     return rec
 
 
-def _process_rec(rec, rcg, session, mode, t, n, t_start=None):
+def _process_rec(rec, rcg, session, mode, t, n, frame=None):
     """recognition step for one frame's landmarks (from the server tracker or the browser)."""
     eng = Engine.load()
     t0 = time.time()
@@ -141,7 +153,8 @@ def _process_rec(rec, rcg, session, mode, t, n, t_start=None):
     if mode == "continuous" and session is not None:
         out = session.step(rec, t, n)
     else:
-        probs = eng.clf.predict(rec)
+        clf = eng.classifier(mode)
+        probs = clf.predict(rec, frame) if mode == "digits" else clf.predict(rec)
         out = rcg.step(rec, probs, t, n)
     out["hands"] = hands
     out["ms"] = round((time.time() - t0) * 1000, 1)
@@ -154,8 +167,10 @@ def _process_live(frame, rcg, session, mode, t, n):
     """JPEG fallback path: detect hands on the server, then recognise."""
     eng = Engine.load()
     t0 = time.time()
-    rec = (eng.tracker if mode == "continuous" else eng.tracker_static)(frame)
-    out = _process_rec(rec, rcg, session, mode, t, n)
+    rec = (eng.tracker if mode in ("continuous", "digits") else eng.tracker_static)(frame)
+    if mode == "digits":
+        rec = retry_digit(frame, eng.tracker, rec)
+    out = _process_rec(rec, rcg, session, mode, t, n, frame)
     out["ms"] = round((time.time() - t0) * 1000, 1)
     return out
 
@@ -163,6 +178,9 @@ def _process_live(frame, rcg, session, mode, t, n):
 async def ws_live(ws: WebSocket):
     await ws.accept()
     mode = ws.query_params.get("mode", "static")
+    if mode not in ("static", "digits", "enhanced", "continuous"):
+        await ws.close(code=1008)
+        return
     session = None
     if mode == "continuous":
         model = await run_in_threadpool(Engine.continuous)
@@ -171,8 +189,8 @@ async def ws_live(ws: WebSocket):
             await ws.close()
             return
         from src.pipeline.continuous import ContinuousSession
-        session = ContinuousSession(model)
-    rcg = Recognizer()
+        session = ContinuousSession(model, commit_lag=8)
+    rcg = Recognizer(symbols="0123456789" if mode == "digits" else "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
     t0, n = time.time(), 0
     try:
         while True:
@@ -223,14 +241,15 @@ def _run_job(job_id: str, path: Path, mode: str):
         def cb(p):
             job["progress"] = round(float(p), 3)
 
-        if mode == "continuous":
+        if mode in ("continuous", "beam"):
             from src.pipeline.continuous import analyze_continuous
             model = Engine.continuous()
             if model is None:
                 raise RuntimeError(f"continuous model unavailable ({Engine.cont_error})")
-            res = analyze_continuous(path, eng.tracker, out, model=model, progress_cb=cb)
+            res = analyze_continuous(path, eng.tracker, out, model=model, progress_cb=cb, beam=mode == 'beam')
         else:
-            res = analyze_static(path, eng.tracker_static, eng.clf, out, progress_cb=cb)
+            tracker = eng.tracker if mode == "digits" else eng.tracker_static
+            res = analyze_static(path, tracker, eng.classifier(mode), out, progress_cb=cb)
         res["video"] = f"/jobs/{job_id}/{path.name}"
         res["base"] = f"/jobs/{job_id}/"
         (out / "result.json").write_text(json.dumps(res))
@@ -244,8 +263,8 @@ async def upload_video(request: Request):
     up, mode = form.get("file"), form.get("mode", "static")
     if up is None or not hasattr(up, "read"):
         return err("no file")
-    if mode not in ("static", "continuous"):
-        return err("mode must be static or continuous")
+    if mode not in ("static", "continuous", "enhanced", "digits", "beam"):
+        return err("unsupported recognition mode")
     ext = Path(up.filename or "video.mp4").suffix.lower()
     if ext not in VIDEO_EXT:
         return err("unsupported video type")
@@ -288,6 +307,7 @@ async def info(request: Request):
         "characters": [chr(65 + i) for i in range(26)],
         "one_handed": list("CILOUV"),
         "static_model": "DH-GAT",
+        "digit_characters": list("0123456789"),
         "static_recover": bool(getattr(Engine.clf, "recover", False)),
         "continuous_model": getattr(Engine.cont, "name", None) if cont else None,
         "continuous_available": cont or (ROOT / "checkpoints" / "cont_best.pt").exists(),
@@ -298,7 +318,7 @@ async def info(request: Request):
 async def text2sign(request: Request):
     body = await request.json()
     text = str(body.get("text", ""))[:500]
-    clean = re.sub(r"[^A-Za-z ]", "", text).upper()
+    clean = re.sub(r"[^A-Za-z0-9 ]", "", text).upper()
     return JSONResponse({"text": clean, "letters": [c for c in clean if c != " "], "words": clean.split()})
 
 

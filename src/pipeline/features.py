@@ -36,7 +36,7 @@ def load_trunk(ckpt=None):
     return m.eval(), float(ck.get("temperature", 1.0))
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def static_part(trunk, temperature, px: np.ndarray, present: np.ndarray, bs: int = 1024) -> np.ndarray:
     """(N,2,21,3) aspect-corrected px + (N,2) present -> (N, 192+26+126) float32."""
     out = np.zeros((len(px), TRUNK_DIM + PROB_DIM + RAW_DIM), np.float32)

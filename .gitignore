@@ -14,6 +14,7 @@
 !/checkpoints/dh_gat_v2_main.pt
 !/checkpoints/dh_gat_v2_main_r.pt
 !/checkpoints/cont_best.pt
+!/checkpoints/gesture.pt
 # v1 BiLSTM (used by align_real_frames.py) and v1 DH-GAT (benchmark baseline)
 !/checkpoints/bilstm_best.pt
 !/checkpoints/dh_gat_static_best.pt

@@ -77,6 +77,23 @@ class HandTracker:
         self._det.close()
 
 
+def retry_digit(frame, tracker, rec):
+    """Give tightly cropped hands extra detection margin, then undo the padding."""
+    if rec["present"].any():
+        return rec
+    h, w = frame.shape[:2]
+    pad = max(h, w) // 4
+    bordered = cv2.copyMakeBorder(frame, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    retry = tracker(bordered)
+    visible = retry["present"]
+    if not visible.any():
+        return rec
+    px = to_px(retry)[visible]
+    retry["lm"][visible] = (px - [pad, pad, 0]) / [w, h, w]
+    retry["wh"] = rec["wh"]
+    return retry
+
+
 def to_px(rec: dict) -> np.ndarray:
     """normalised coords -> aspect-corrected (x*W, y*H, z*W), shape (2,21,3)."""
     w, h = rec["wh"]

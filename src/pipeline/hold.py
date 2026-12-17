@@ -47,6 +47,7 @@ class HoldConfig:
 @dataclass
 class Recognizer:
     cfg: HoldConfig = field(default_factory=HoldConfig)
+    symbols: str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
     def __post_init__(self):
         self.reset()
@@ -113,8 +114,8 @@ class Recognizer:
         k = int(self._p.argmax())
         conf = float(self._p[k])
         top = np.argsort(-self._p)[:3]
-        out.update(letter=LETTERS[k], conf=conf, motion=float(self._motion),
-                   top3=[(LETTERS[i], float(self._p[i])) for i in top])
+        out.update(letter=self.symbols[k], conf=conf, motion=float(self._motion),
+                   top3=[(self.symbols[i], float(self._p[i])) for i in top])
 
         # candidate run
         if k == self._cand:
@@ -141,7 +142,7 @@ class Recognizer:
         out["status"] = "holding" if still else "moving"
         if (t - self._cand_t0 >= cfg.stable_s and conf >= cfg.min_conf and still
                 and (self._armed or k != self._committed)):
-            letter = LETTERS[k]
+            letter = self.symbols[k]
             self.text += letter
             ev = {"type": "letter", "letter": letter, "conf": float(self._best[0] if self._best[1] >= 0 else conf),
                   "frame": int(self._best[1] if self._best[1] >= 0 else frame_idx), "t": float(t)}

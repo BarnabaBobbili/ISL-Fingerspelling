@@ -19,7 +19,8 @@ import { Sleeves } from '/static/js/signer/sleeves.js';
 const PARENT = [-1, 0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 11, 0, 13, 14, 15, 0, 17, 18, 19];
 const SKINS = { light: 0xf0c6a4, medium: 0xcf9870, deep: 0x8a5738 };
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const ease = t => t * t * (3 - 2 * t);
+// Minimum-jerk timing gives zero velocity and acceleration at each held pose.
+const ease = t => t ** 3 * (10 + t * (6 * t - 15));
 const flat = pts => Float32Array.from(pts.flat());
 
 /* where the signing space sits, and where a resting hand waits (below the frame) */
@@ -101,6 +102,10 @@ export class Avatar {
     async load(url = '/static/data/poses.json') {
         const [d, ...models] = await Promise.all([fetch(url).then(r => r.json()), loadHandModel('left'), loadHandModel('right'), loadHandModel('left'), loadHandModel('right')]);
         this.poses = d.letters; this.meta = d.meta;
+        if (this.opts.digits) {
+            const digits = await fetch('/static/data/digits.json').then(r => r.json()).catch(() => null);
+            if (digits) Object.assign(this.poses, digits);
+        }
         // every slot owns a right-type and a left-type hand; the one matching the pose's real geometry is shown
         const type = rg => (rg.handed > 0 ? 1 : -1);
         this.rigs = [0, 1].map(i => {
@@ -172,7 +177,7 @@ export class Avatar {
     /* --- timeline --- */
     play(text, { speed = 1, onItem = () => {}, onDone = () => {} } = {}) {
         const rest = this.restPose();
-        const clean = text.toUpperCase().replace(/[^A-Z ]/g, '');
+        const clean = text.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
         const items = []; let prev = null;
         [...clean].forEach((ch, i) => {
             if (ch === ' ') { items.push({ ch, pose: rest, trans: 0.6, hold: 0.3, idx: i }); prev = null; return; }
@@ -189,23 +194,32 @@ export class Avatar {
         this.seq = { items, from: this.cur, total: t, speed, onItem, onDone, fired: -1, startTime: performance.now() / 1000 };
         this.start();
     }
+    togglePlayback() {
+        const s = this.seq;
+        if (!s) return false;
+        const now = performance.now() / 1000;
+        if (s.pausedAt == null) s.pausedAt = now;
+        else { s.startTime += now - s.pausedAt; s.pausedAt = null; }
+        return s.pausedAt != null;
+    }
+
     stop(toRest = true) { this.seq = null; if (toRest && this.poses) this.apply(this.restPose()); }
 
     showLetter(ch) { this.seq = null; const p = this.poseFor(ch); this.apply(p, this.contactsFor(ch, p)); }
 
     tick(now) {
         const s = this.seq;
-        if (s) {
-            const el = now - s.startTime;
+        if (s && s.pausedAt == null) {
+            const el = Math.max(0, now - s.startTime);
             if (el >= s.total) { const last = s.items[s.items.length - 1]; this.apply(last.pose); const d = s.onDone; this.seq = null; d(); }
             else {
                 const k = s.items.findIndex(it => el < it.end_t);
                 const it = s.items[k], prevPose = k === 0 ? s.from : s.items[k - 1].pose;
                 const lt = (el - it.start) * s.speed, a = Math.min(1, lt / it.trans);
-                const pose = withChir([blendPose(prevPose[0], it.pose[0], ease(a)), blendPose(prevPose[1], it.pose[1], ease(a))],
+                const pose = a >= 1 ? it.pose : withChir([blendPose(prevPose[0], it.pose[0], ease(a)), blendPose(prevPose[1], it.pose[1], ease(a))],
                     a < 0.5 ? (prevPose.chir || [1, -1]) : (it.pose.chir || [1, -1]));
                 const holding = a >= 1 && it.ch && it.ch !== ' ';
-                this.apply(pose, holding ? this.contactsFor(it.ch, it.pose) : []);
+                if (pose !== this.cur) this.apply(pose, holding ? this.contactsFor(it.ch, it.pose) : []);
                 if (k !== s.fired && !it.lift) { s.fired = k; s.onItem(it, k); }
             }
         }

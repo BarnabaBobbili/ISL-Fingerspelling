@@ -121,6 +121,8 @@
             <select id="live-mode">
               <option value="continuous">Flowing spelling (names, words)</option>
               <option value="static">Single letters, held still</option>
+              <option value="enhanced">Letters + geometry (experimental)</option>
+              <option value="digits">Numbers, held still (0–9)</option>
             </select>
           </label>
           <label class="check"><input type="checkbox" id="live-mirror" checked> Mirror the preview</label>
@@ -161,7 +163,10 @@
           <label class="field"><span>Signing style</span>
             <select id="up-mode">
               <option value="continuous">Flowing spelling (names, words)</option>
+              <option value="beam">Flowing spelling with beam search</option>
               <option value="static">Single letters, held still</option>
+              <option value="enhanced">Letters + geometry (experimental)</option>
+              <option value="digits">Numbers, held still (0–9)</option>
             </select>
           </label>
           <div id="up-progress" hidden><div class="progress"><i id="up-bar"></i></div><div class="progress-label" id="up-ptext">queued</div></div>
@@ -201,15 +206,16 @@
       <aside class="stack">
         <div class="panel">
           <h3>Text</h3>
-          <textarea id="sg-text" rows="3" placeholder="Type a word or sentence (A–Z)" aria-label="Text to sign">NAMASTE INDIA</textarea>
+          <textarea id="sg-text" rows="3" placeholder="Type letters and numbers (A–Z, 0–9)" aria-label="Text to sign">NAMASTE INDIA</textarea>
           <div class="btn-row" style="margin-top:var(--s-3)">
             <button class="btn primary" id="sg-play" type="button"><i data-icon="play"></i>Sign it</button>
+            <button class="btn" id="sg-pause" type="button" disabled>Pause</button>
             <button class="btn" id="sg-stop" type="button"><i data-icon="stop"></i>Stop</button>
             <button class="btn" id="sg-mic" type="button" title="Dictate with the microphone"><i data-icon="mic"></i>Dictate</button>
           </div>
           <div class="chips" id="sg-chips" aria-label="Letters"></div>
           <label class="field"><span>Speed</span><input type="range" id="sg-speed" min="0.5" max="2" step="0.1" value="1"></label>
-          <label class="check"><input type="checkbox" id="sg-speak" checked> Say each letter aloud</label>
+          <label class="check"><input type="checkbox" id="sg-speak" checked> Say each sign aloud</label>
         </div>
         <div class="panel">
           <h3>Appearance</h3>

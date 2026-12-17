@@ -98,6 +98,38 @@ def greedy_with_pos(log_probs: np.ndarray):
     return out
 
 
+def prefix_beam_with_pos(log_probs: np.ndarray, width=6):
+    """Offline CTC prefix search. Track blank/nonblank mass separately for repeats."""
+    if width < 1:
+        raise ValueError("Beam width must be positive")
+    beam = {(): (1., 0.)}
+    for row in np.exp(log_probs.astype(np.float64)):
+        candidates = {}
+        for prefix, (blank, nonblank) in beam.items():
+            total = blank + nonblank
+            same = candidates.setdefault(prefix, [0., 0.])
+            same[0] += total * row[BLANK]
+            for i, prob in enumerate(row[:BLANK]):
+                repeat = prefix and prefix[-1] == i
+                if repeat:
+                    same[1] += nonblank * prob
+                mass = (blank if repeat else total) * prob
+                if mass:
+                    candidates.setdefault(prefix + (i,), [0., 0.])[1] += mass
+        top = sorted(candidates, key=lambda k: sum(candidates[k]), reverse=True)[:width]
+        scale = sum(candidates[top[0]])
+        beam = {k: tuple(v / scale for v in candidates[k]) for k in top}
+    target = next(iter(beam))
+    spans = forced_align(log_probs, target) if target else []
+    if spans is None:
+        return greedy_with_pos(log_probs)
+    found = []
+    for c, (a, b) in zip(target, spans):
+        peak = a + int(log_probs[a:b+1, c].argmax())
+        found.append((LETTERS[c], peak, float(np.exp(log_probs[peak, c]))))
+    return found
+
+
 def greedy_runs(log_probs: np.ndarray):
     """
     Greedy CTC decoding with full run information.
