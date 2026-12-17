@@ -1,4 +1,5 @@
-/* The 3D signer: two skinned hands with cloth sleeves.
+/* 3D signer with optional portrait and articulated arms.
+ *  - Portrait (signer/portrait.js) MakeHuman character following the two wrists
  *
  *  - HandRig (signer/rig.js)     a skinned hand mesh driven by the 21 landmarks of each hand
  *  - Sleeves (signer/sleeves.js) a cloth forearm behind each hand
@@ -14,6 +15,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '/static/vendor/OrbitControls.js';
 import { RoomEnvironment } from '/static/vendor/RoomEnvironment.js';
 import { HandRig, loadHandModel } from '/static/js/signer/rig.js';
+import { Portrait, PORTRAIT_VIEWS, studio } from '/static/js/signer/portrait.js';
 import { articulate } from '/static/js/signer/motion.js';
 import { Sleeves } from '/static/js/signer/sleeves.js';
 
@@ -83,6 +85,7 @@ export class Avatar {
         key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; key.shadow.bias = -0.0004;
         Object.assign(key.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
         this.scene.add(key);
+        this.key = key;
         const rim = new THREE.DirectionalLight(0x9fc4ff, 1.1); rim.position.set(-7, 4, -6); this.scene.add(rim);
         this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x2a2030, 0.5));
         if (!opts.noControls) {
@@ -97,9 +100,20 @@ export class Avatar {
             hair: new THREE.MeshStandardMaterial({ color: 0x15110f, roughness: 0.55, metalness: 0.0 }),
         };
         this.smooth = true;
-        this.useTouched = true; this.showSkeleton = false; this.showMarkers = true;
+        this.useTouched = true; this.showSkeleton = false; this.showMarkers = !opts.portrait;
         this.cur = null; this.seq = null; this.speed = 1; this.marks = []; this.running = false;
         this.view = 'front';
+        this.portraits = new Map();
+        this.skin = 'medium';
+        this.outfit = 'teal';
+        if (opts.portrait && this.controls) {
+            canvas.addEventListener('pointermove', e => {
+                if (!this.portrait || e.buttons) return;
+                const r = canvas.getBoundingClientRect();
+                this.portrait.target.set((e.clientX - r.left) * 2 / r.width - 1, 1 - (e.clientY - r.top) * 2 / r.height);
+            });
+            canvas.addEventListener('pointerleave', () => this.portrait?.target.set(0, 0));
+        }
     }
 
     async load(url = '/static/data/poses.json') {
@@ -128,14 +142,71 @@ export class Avatar {
         this.setView('front');
         this.cur = this.restPose();
         this.apply(this.cur);
+        if (this.opts.portrait) await this.setSigner(this.opts.portrait);
         return this;
     }
 
-    setSkin(name) { this.mats.skin.color.setHex(SKINS[name] || SKINS.medium); }
+    async setSigner(id) {
+        this.requested = id;
+        let next = null;
+        if (id !== 'hands') {
+            if (!this.portraits.has(id)) {
+                this.portraits.set(id, Portrait.load(id).then(p => {
+                    p.group.visible = false;
+                    this.scene.add(p.group);
+                    return p;
+                }));
+            }
+            try { next = await this.portraits.get(id); }
+            catch (error) {
+                this.portraits.delete(id);
+                if (this.requested !== id) return;
+                console.warn('Portrait unavailable', error);
+                id = 'hands';
+            }
+        }
+        if (next && this.requested !== id) return;
+        if (this.portrait) this.portrait.group.visible = false;
+        this.signer = id;
+        this.portrait = next;
+        if (next) {
+            next.group.visible = true;
+            this.backdrop ??= studio();
+            this.setOutfit(this.outfit);
+        }
+        this.scene.background = next ? this.backdrop : null;
+        this.sleeves.group.visible = !next;
+        this.key.shadow.intensity = next ? .38 : 1;
+        this.key.intensity = next ? 1.75 : 2.4;
+        this.mats.skin.envMapIntensity = next ? .55 : .9;
+        this.setSkin(this.skin);
+        if (this.controls) {
+            this.controls.minAzimuthAngle = next ? -1.2 : -Infinity;
+            this.controls.maxAzimuthAngle = next ? 1.2 : Infinity;
+            this.controls.minPolarAngle = next ? .72 : 0;
+            this.controls.maxPolarAngle = next ? 1.82 : Math.PI * .62;
+            this.controls.minDistance = next ? 6 : 3;
+            this.controls.maxDistance = next ? 15.6 : 26;
+        }
+        this.setView(this.view);
+        this.apply(this.cur, this.currentMarks);
+    }
+
+    setOutfit(name) {
+        this.outfit = name;
+        const colors = { teal: 0x0c5051, plum: 0x702448, blue: 0x283c70 };
+        if (this.portrait) this.portrait.knit.color.setHex(colors[name]);
+    }
+
+    setSkin(name) {
+        this.skin = name;
+        this.mats.skin.color.setHex(this.portrait?.skin ?? SKINS[name] ?? SKINS.medium);
+    }
 
     /** camera presets: 'front' | 'close' | 'above' */
     setView(name) {
-        const v = VIEWS[name] || VIEWS.front; this.view = name;
+        const v = this.portrait ? PORTRAIT_VIEWS[name] : VIEWS[name] || VIEWS.front;
+        this.view = name;
         this.camera.position.set(...v.p); this.camera.fov = v.fov; this.camera.updateProjectionMatrix();
         if (this.controls) { this.controls.target.set(...v.t); this.controls.update(); } else this.camera.lookAt(...v.t);
     }
@@ -161,13 +232,15 @@ export class Avatar {
 
     apply(pose, marks = []) {
         this.cur = pose;
+        this.currentMarks = marks;
         const chir = pose.chir || [1, -1];
+        if (this.portrait) this.portrait.pose(pose);
         pose.forEach((P, i) => {
             const on = chir[i] > 0 ? 1 : -1;
             this.rigs[i][on].root.visible = true; this.rigs[i][-on].root.visible = false;
-            this.rigs[i][on].pose(P);
+            this.rigs[i][on].pose(P, this.portrait?.arms[i].direction);
         });
-        this.sleeves.update(pose);
+        if (!this.portrait) this.sleeves.update(pose);
         this.skel.forEach((s, i) => {
             s.visible = this.showSkeleton; if (!s.visible) return;
             const a = s.geometry.attributes.position; let k = 0;
@@ -254,7 +327,11 @@ export class Avatar {
 
     stop(toRest = true) { this.seq = null; if (toRest && this.poses) this.apply(this.restPose()); }
 
-    showLetter(ch) { this.seq = null; const p = this.poseFor(ch); this.apply(p, this.contactsFor(ch, p)); }
+    showLetter(ch) {
+        this.seq = null;
+        const p = this.poseFor(ch);
+        this.apply(this.motionPose(p, ch), this.contactsFor(ch, p));
+    }
 
     tick(now) {
         const s = this.seq;
@@ -271,6 +348,7 @@ export class Avatar {
                 if (k !== s.fired && !it.lift) { s.fired = k; s.onItem(it, k); }
             }
         }
+        this.portrait?.animate(now, !!s);
         const pulse = 0.85 + 0.25 * Math.sin(now * 6);
         this.marks.forEach(m => m.scale.setScalar(pulse));
     }
@@ -282,8 +360,20 @@ export class Avatar {
         }
     }
     render() { this.resize(); this.controls && this.controls.update(); this.renderer.render(this.scene, this.camera); }
-    start() { if (this.running) return; this.running = true; const loop = () => { if (!this.running) return; this.tick(performance.now() / 1000); this.render(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
-    pause() { this.running = false; }
+    start() {
+        if (this.running) return;
+        this.running = true;
+        const loop = () => {
+            this.tick(performance.now() / 1000);
+            this.render();
+            if (this.running) this.frame = requestAnimationFrame(loop);
+        };
+        this.frame = requestAnimationFrame(loop);
+    }
+    pause() {
+        this.running = false;
+        cancelAnimationFrame(this.frame);
+    }
 }
 
 /* one shared off-screen avatar renders the alphabet thumbnails */

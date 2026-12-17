@@ -50,7 +50,7 @@
       <div>
         <span class="eyebrow">Indian Sign Language</span>
         <h1>Fingerspelling, <em>read</em> and signed.</h1>
-        <p class="lead">A system that recognises Indian Sign Language fingerspelling from a live camera or a video file, and generates it from text with a 3D hand model. All processing is performed locally.</p>
+        <p class="lead">A system that recognises Indian Sign Language fingerspelling from a live camera or a video file, and generates it from text with a 3D signer. All processing is performed locally.</p>
         <div class="btn-row">
           <a class="btn primary" href="#/recognise"><i data-icon="camera"></i>Open the camera</a>
           <a class="btn" href="#/sign"><i data-icon="hand"></i>Sign a text</a>
@@ -197,7 +197,7 @@
     <div class="page-head">
       <span class="eyebrow">Text → sign</span>
       <h1>Sign</h1>
-      <p>Type or dictate text and the 3D hands spell it letter by letter. Drag to rotate the view.</p>
+      <p>Type or dictate text. Drag to rotate, zoom in or select a letter to study its pose.</p>
     </div>
     <div class="split">
       <div class="stage tall">
@@ -208,8 +208,14 @@
       </div>
       <aside class="stack">
         <div class="panel">
-          <h3>Text</h3>
-          <textarea id="sg-text" rows="3" placeholder="Type letters and numbers (A–Z, 0–9)" aria-label="Text to sign">NAMASTE INDIA</textarea>
+          <h3>Signer</h3>
+          <div class="seg signer-select" role="group" aria-label="Signer">
+            <button type="button" data-signer="maya" aria-pressed="true">Maya</button>
+            <button type="button" data-signer="arun" aria-pressed="false">Arun</button>
+            <button type="button" data-signer="hands" aria-pressed="false">Hands only</button>
+          </div>
+          <p id="sg-loading" class="hint" role="status">Loading signer…</p>
+          <textarea id="sg-text" rows="3" placeholder="Type letters and numbers (A–Z, 0–9)" aria-label="Text to sign">ASHA 26</textarea>
           <div class="btn-row" style="margin-top:var(--s-3)">
             <button class="btn primary" id="sg-play" type="button"><i data-icon="play"></i>Sign it</button>
             <button class="btn" id="sg-pause" type="button" disabled>Pause</button>
@@ -219,14 +225,18 @@
           <div class="chips" id="sg-chips" aria-label="Letters"></div>
           <label class="field"><span>Speed <output id="sg-rate" for="sg-speed">1.0×</output></span><input type="range" id="sg-speed" min="0.5" max="2" step="0.1" value="1"></label>
           <label class="check"><input type="checkbox" id="sg-smooth" checked> Natural wrist motion</label>
+          <label class="check"><input type="checkbox" id="sg-loop"> Repeat for practice</label>
           <label class="check"><input type="checkbox" id="sg-speak" checked> Say each sign aloud</label>
         </div>
         <div class="panel">
           <h3>Appearance</h3>
           <label class="check"><input type="checkbox" id="sg-touch" checked> Bring touching joints together</label>
-          <label class="check"><input type="checkbox" id="sg-markers" checked> Mark the contact points</label>
+          <label class="check"><input type="checkbox" id="sg-markers"> Mark the contact points</label>
           <label class="check"><input type="checkbox" id="sg-skel"> Show the joint skeleton</label>
-          <label class="field" style="margin-top:var(--s-3)"><span>Skin tone</span>
+          <label class="field" id="sg-outfit-row"><span>Sweater</span>
+            <select id="sg-outfit"><option value="teal">Deep teal</option><option value="blue">Indigo</option><option value="plum">Plum</option></select>
+          </label>
+          <label class="field" id="sg-skin-row" hidden><span>Skin tone</span>
             <select id="sg-skin"><option value="medium">Medium</option><option value="light">Light</option><option value="deep">Deep</option></select>
           </label>
           <button class="btn sm" id="sg-rec" type="button"><i data-icon="record"></i>Record a clip</button>

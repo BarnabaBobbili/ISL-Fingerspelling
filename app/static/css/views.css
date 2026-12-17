@@ -69,3 +69,28 @@ dl.kv dd { margin: 0; font-family: var(--font-mono); font-size: 14px; }
 .result-block { margin-bottom: var(--s-7); }
 .result-block > h2 { margin-bottom: var(--s-2); }
 .result-block > p.lede { color: var(--ink-2); max-width: 64ch; margin-bottom: var(--s-5); }
+[data-view="sign"] .page-head { max-width: none; margin-bottom: var(--s-4); }
+[data-view="sign"] .stage { container-type: inline-size; }
+.signer-hud .word { font-size: clamp(12px, 2.6cqw, 20px); }
+@container (max-width: 555px) {
+  .stage-tags { top: 12px; right: 12px; left: auto; bottom: auto; flex-direction: column; align-items: end; gap: 4px; }
+  .stage-tags span { font-size: 9px; padding: 4px 6px; }
+  .signer-hud { left: 14px; top: 12px; }
+  .signer-hud .big { font-size: 14cqw; }
+  .signer-hud .word { letter-spacing: .1em; }
+}
+@media (min-width: 981px) {
+  [data-view="sign"] .stage.tall { position: sticky; top: 76px; }
+}
+@media (max-width: 650px) {
+  [data-view="sign"] .split { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+  [data-view="sign"] .panel { padding: var(--s-3); }
+  [data-view="sign"] .page-head { margin-bottom: var(--s-3); }
+  [data-view="sign"] .page-head h1 { margin-bottom: 4px; }
+  #sg-text { height: 60px; }
+  [data-view="sign"] .stage.tall { height: auto; aspect-ratio: 5 / 6; }
+}
+.signer-select { width: 100%; margin-bottom: 14px; }
+.signer-select button { flex: 1; padding-inline: 4px; }
+#sg-loading:empty, #sg-outfit-row[hidden], #sg-skin-row[hidden] { display: none; }
+#sg-outfit-row, #sg-skin-row { margin-top: var(--s-3); }

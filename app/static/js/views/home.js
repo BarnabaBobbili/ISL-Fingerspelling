@@ -3,7 +3,7 @@ import { $ } from '/static/js/ui.js';
 import { Avatar } from '/static/js/avatar.js';
 
 const WORDS = ['NAMASTE', 'INDIA', 'SIGN', 'WELCOME', 'THANK YOU'];
-let av = null, running = false, i = 0, factsDone = false;
+let av = null, loading, timer, running = false, i = 0, factsDone = false;
 
 function wordHtml(w, idx = -1) {
     return [...w].map((c, k) => `<span style="${k === idx ? 'color:var(--accent)' : ''}">${c === ' ' ? '&nbsp;' : c}</span>`).join('');
@@ -16,7 +16,7 @@ function next() {
     av.play(w, {
         speed: 0.85,
         onItem: it => { if (it.ch && it.ch !== ' ') $('hero-word').innerHTML = wordHtml(w, it.idx); },
-        onDone: () => { $('hero-word').innerHTML = wordHtml(w); setTimeout(next, 700); },
+        onDone: () => { $('hero-word').innerHTML = wordHtml(w); timer = setTimeout(next, 700); },
     });
 }
 
@@ -32,8 +32,13 @@ async function facts() {
 export default {
     async enter() {
         if (!factsDone) facts();
-        if (!av) { av = new Avatar($('hero-canvas'), { noControls: true }); await av.load(); av.setView('front'); }
-        running = true; av.start(); next();
+        running = true;
+        if (!av) {
+            av = new Avatar($('hero-canvas'), { noControls: true, portrait: 'maya' });
+            loading = av.load();
+        }
+        await loading;
+        if (running && !av.running) { av.start(); next(); }
     },
-    leave() { running = false; if (av) { av.stop(false); av.pause(); } },
+    leave() { running = false; clearTimeout(timer); if (av?.running) { av.stop(false); av.pause(); } },
 };

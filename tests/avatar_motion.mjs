@@ -48,3 +48,50 @@ av.setSpeed(2);
 assert.ok(Math.abs((av.seq.pausedAt - av.seq.startTime) * 2 - before) < 1e-6);
 assert.equal(av.seq.total, duration / 2);
 console.log('Avatar transitions, held poses, repeats and timing passed');
+
+// Load the actual rigs in Node. Skip image decoding, which needs browser APIs.
+const { GLTFLoader } = await import('/static/vendor/loaders/GLTFLoader.js');
+const { HandRig } = await import('/static/js/signer/rig.js');
+const { Portrait } = await import('/static/js/signer/portrait.js');
+const THREE = await import('three');
+globalThis.window = { matchMedia: () => ({ matches: false }) };
+async function model(name) {
+    const bytes = readFileSync(url('/static/models/' + name + '.glb'));
+    const loader = new GLTFLoader();
+    loader.register(parser => ({
+        name: 'test-no-images',
+        loadTexture: () => Promise.resolve(new THREE.Texture()),
+    }));
+    return (await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), '')).scene;
+}
+const rigs = {};
+for (const side of ['left', 'right']) {
+    const rig = new HandRig(await model('hand-' + side));
+    rigs[rig.handed] = rig;
+    rig.original = rig.mesh.geometry.attributes.position.array.slice();
+}
+const tips = ['thumb', 'index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
+for (const id of ['maya', 'arun']) {
+    const portrait = new Portrait(await model(id), id);
+    for (const pose of poses) {
+        portrait.pose(pose);
+        portrait.animate(2.4, true);
+        for (const [i, hand] of pose.entries()) {
+            const arm = portrait.arms[i];
+            const wrist = arm.wrist.getWorldPosition(new THREE.Vector3());
+            assert.ok(wrist.toArray().every(Number.isFinite));
+            if (hand[1] < -6.1) continue;
+            assert.ok(wrist.distanceTo(new THREE.Vector3().fromArray(hand)) < 1e-5);
+            const rig = rigs[pose.chir[i]];
+            rig.pose(hand, arm.direction);
+            assert.ok(rig.mesh.geometry.attributes.position.array.every(Number.isFinite));
+            tips.forEach((name, j) => {
+                const tip = rig.bones[name + '-tip'].getWorldPosition(new THREE.Vector3());
+                assert.ok(tip.distanceTo(new THREE.Vector3().fromArray(hand, 12 * (j + 1))) < 1e-5);
+            });
+            rig.pose(hand);
+            assert.deepEqual(rig.mesh.geometry.attributes.position.array, rig.original);
+        }
+    }
+    console.log(id + ' passed wrist, fingertip and hands-only checks across 36 signs');
+}

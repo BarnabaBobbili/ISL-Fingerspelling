@@ -72,13 +72,52 @@ export class HandRig {
         bone.updateMatrixWorld(true);
     }
 
+    // Bend the closed end of the WebXR wrist into the sleeve. Only vertices
+    // behind the palm change. Always work from bind positions to avoid drift.
+    fitWrist(forearm, rotation) {
+        if (!forearm && !this.cuff) return;
+        const g = this.mesh.geometry, { position, normal } = g.attributes;
+        const origin = this.bindW.wrist.p;
+        if (!this.cuff) {
+            this.cuff = [];
+            for (let i = 0; i < position.count; i++) {
+                const p = V().fromBufferAttribute(position, i);
+                const v = p.clone().sub(origin).multiplyScalar(this.k);
+                // Both shipped meshes point down -Y and end on a slanted plane.
+                const depth = v.y + this.handed * .35 * v.x;
+                if (depth > -.12) this.cuff.push({ i, p, v, depth, n: V().fromBufferAttribute(normal, i) });
+            }
+        }
+        const bend = new THREE.Quaternion(), q = new THREE.Quaternion(), tmp = V();
+        if (forearm) {
+            const axis = forearm.clone().negate().applyQuaternion(rotation.clone().invert());
+            bend.setFromUnitVectors(V(0, 1, 0), axis);
+        }
+        for (const { i, p, v, n, depth } of this.cuff) {
+            if (forearm) {
+                const weight = THREE.MathUtils.smoothstep(depth, -.12, .18);
+                q.identity().slerp(bend, weight);
+                tmp.copy(v);
+                tmp.y += weight * (depth - v.y + .2);
+                tmp.applyQuaternion(q).divideScalar(this.k).add(origin).toArray(position.array, i * 3);
+                tmp.copy(n).applyQuaternion(q).toArray(normal.array, i * 3);
+            } else {
+                p.toArray(position.array, i * 3);
+                n.toArray(normal.array, i * 3);
+            }
+        }
+        position.needsUpdate = normal.needsUpdate = true;
+        if (!forearm) this.cuff = null;
+    }
+
     /** L: Float32Array(63) landmark positions in world units (y up) */
-    pose(L) {
+    pose(L, forearm) {
         const P = i => V(L[3 * i], L[3 * i + 1], L[3 * i + 2]);
         const w = P(0);
         // wrist: full orientation from the palm frame; dW is the rotation applied to the whole hand
         const f = P(9).sub(w), n = P(5).sub(w).cross(P(17).sub(w));
         const dW = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().multiplyMatrices(basis(f, n), this.bindWristM.clone().transpose()));
+        this.fitWrist(forearm, dW);
         this._place(this.bones['wrist'], w, dW.clone().multiply(this.bindW['wrist'].q));
         for (const ch of CHAINS) {
             let dPar = dW;                                           // rotation carried down the chain
