@@ -59,12 +59,12 @@ class StaticClassifier:
 
 
 class HeldClassifier:
-    """Explicit vocabulary avoids conflating visually equivalent poses."""
+    """Recognise held signs within a selected vocabulary or across all 36 classes."""
     def __init__(self, mode, letters=None):
-        if mode not in ("digits", "enhanced") or (mode == "enhanced" and letters is None):
+        if mode not in ("digits", "enhanced", "auto") or (mode != "digits" and letters is None):
             raise ValueError(mode)
         self.mode, self.letters = mode, letters
-        self.symbols = SYMBOLS[26:] if mode == "digits" else SYMBOLS[:26]
+        self.symbols = SYMBOLS if mode == "auto" else (SYMBOLS[26:] if mode == "digits" else SYMBOLS[:26])
         ck = torch.load(ROOT / "checkpoints/gesture.pt", map_location="cpu", weights_only=True)
         if ck["symbols"] != SYMBOLS or ck["holdout"]:
             raise ValueError("Unexpected gesture checkpoint")
@@ -77,8 +77,15 @@ class HeldClassifier:
             return None
         px = to_px(rec)
         logits = self.model(torch.from_numpy(px[None]), torch.from_numpy(rec["present"][None]))
-        if self.mode == "enhanced":
-            return (self.letters.predict(rec) + logits[:, :26].softmax(-1)[0].numpy()) / 2
+        if self.mode != "digits":
+            letters = (self.letters.predict(rec) + logits[:, :26].softmax(-1)[0].numpy()) / 2
+            if self.mode == "enhanced":
+                return letters
+            # Keep the learned letter/digit mass. A letter-only softmax would
+            # otherwise give high confidence even on a clear digit.
+            joint = logits.softmax(-1)[0].numpy()
+            joint[:26] = letters * joint[:26].sum()
+            return joint
         shape = logits[:, 26:]
         if frame is None:
             return shape.softmax(-1)[0].numpy()

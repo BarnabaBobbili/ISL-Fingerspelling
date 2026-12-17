@@ -7,6 +7,7 @@ let av = null, wired = false, current = '', recorder = null;
 const clean = t => t.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
 
 function playback(active = false, paused = false) {
+    $('sg-smooth').disabled = active;
     $('sg-pause').disabled = !active;
     $('sg-pause').textContent = paused ? 'Resume' : 'Pause';
 }
@@ -68,6 +69,13 @@ async function init() {
     const apply = () => { av.useTouched = $('sg-touch').checked; av.showMarkers = $('sg-markers').checked; av.showSkeleton = $('sg-skel').checked; };
     ['sg-touch', 'sg-markers', 'sg-skel'].forEach(id => $(id).onchange = () => { apply(); if (current && !av.seq) av.showLetter(current); });
     $('sg-skin').onchange = e => av.setSkin(e.target.value);
+    av.smooth = $('sg-smooth').checked;
+    $('sg-smooth').onchange = e => { av.smooth = e.target.checked; };
+    $('sg-speed').oninput = e => {
+        const speed = +e.target.value;
+        $('sg-rate').value = speed.toFixed(1) + '×';
+        av.setSpeed(speed);
+    };
     $('sg-text').oninput = renderChips;
     $('sg-play').onclick = () => play($('sg-text').value);
     $('sg-pause').onclick = () => {

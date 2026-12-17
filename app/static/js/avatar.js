@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '/static/vendor/OrbitControls.js';
 import { RoomEnvironment } from '/static/vendor/RoomEnvironment.js';
 import { HandRig, loadHandModel } from '/static/js/signer/rig.js';
+import { articulate } from '/static/js/signer/motion.js';
 import { Sleeves } from '/static/js/signer/sleeves.js';
 
 const PARENT = [-1, 0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 11, 0, 13, 14, 15, 0, 17, 18, 19];
@@ -31,6 +32,7 @@ const WAIT = [[-2.2, -11.5, 0.8], [2.2, -11.5, 0.8]];
 const VIEWS = {   // position, target, fov
     front: { p: [0, -3.0, 12.2], t: [0, -3.3, 2.0], fov: 36 },
     close: { p: [0, -3.1, 8.8], t: [0, -3.3, 2.0], fov: 36 },
+    side: { p: [6.8, -2.8, 8.3], t: [0, -3.3, 2.0], fov: 36 },
     above: { p: [0, 5.2, 9.5], t: [0, -3.6, 2.2], fov: 36 },
     thumb: { p: [-0.1, -3.0, 11.2], t: [-0.1, -3.2, 2.0], fov: 36 },
 };
@@ -94,6 +96,7 @@ export class Avatar {
             trim: new THREE.MeshStandardMaterial({ color: 0xd9962a, roughness: 0.6, metalness: 0.1 }),
             hair: new THREE.MeshStandardMaterial({ color: 0x15110f, roughness: 0.55, metalness: 0.0 }),
         };
+        this.smooth = true;
         this.useTouched = true; this.showSkeleton = false; this.showMarkers = true;
         this.cur = null; this.seq = null; this.speed = 1; this.marks = []; this.running = false;
         this.view = 'front';
@@ -174,6 +177,36 @@ export class Avatar {
         this.marks.forEach((m, i) => { const v = this.showMarkers ? marks[i] : null; m.visible = !!v; if (v) m.position.copy(v); });
     }
 
+    // Keep each hand on its own rig when the image-left wrist changes sides.
+    // The world coordinates and the original contact indices stay unchanged.
+    motionPose(pose, ch) {
+        if (!this.smooth || pose.chir[0] !== -1) return pose;
+        if (this.info(ch).hands === 1)
+            return withChir([this.restPose()[0], pose[0]], [1, -1]);
+        if (pose.chir[1] === 1) return withChir([pose[1], pose[0]], [1, -1]);
+        return pose;
+    }
+
+    transition(from, to, t) {
+        const chir = [...from.chir];
+        const hands = from.map((p, i) => {
+            const q = to[i], side = i ? 1 : -1;
+            if (!this.smooth) {
+                chir[i] = t < .5 ? from.chir[i] : to.chir[i];
+                return blendPose(p, q, ease(t));
+            }
+            if (from.chir[i] !== to.chir[i]) {
+                // Change mesh only below the frame. Never interpolate through a reflected palm.
+                const leaving = t < .5;
+                chir[i] = leaving ? from.chir[i] : to.chir[i];
+                const hand = leaving ? p : q;
+                return blendPose(hand, place(hand, WAIT[i]), ease(2 * (leaving ? t : 1 - t)));
+            }
+            return articulate(p, q, ease(t), side, blendPose);
+        });
+        return withChir(hands, chir);
+    }
+
     /* --- timeline --- */
     play(text, { speed = 1, onItem = () => {}, onDone = () => {} } = {}) {
         const rest = this.restPose();
@@ -181,12 +214,17 @@ export class Avatar {
         const items = []; let prev = null;
         [...clean].forEach((ch, i) => {
             if (ch === ' ') { items.push({ ch, pose: rest, trans: 0.6, hold: 0.3, idx: i }); prev = null; return; }
-            const target = this.poseFor(ch);
+            const original = this.poseFor(ch);
+            const target = this.motionPose(original, ch);
             if (prev === ch) {        // repeated letter: relax slightly toward rest so the repeat is visible
-                const lift = withChir([blendPose(target[0], rest[0], 0.28), blendPose(target[1], rest[1], 0.28)], target.chir);
+                // Repeat with a small coordinated dip, maintaining fingertip contact.
+                const lift = withChir(target.map(p => shift(p, [0, -.32, -.08])), target.chir);
                 items.push({ ch: null, pose: lift, trans: 0.28, hold: 0.0, idx: i, lift: true });
             }
-            items.push({ ch, pose: target, trans: 0.55, hold: 0.85, idx: i });
+            const before = items.length ? items[items.length - 1].pose : this.cur;
+            const changesRig = before.chir.some((c, j) => c !== target.chir[j]);
+            const trans = this.smooth ? (prev === ch ? .28 : changesRig ? .84 : .55) : .55;
+            items.push({ ch, pose: target, original, trans, hold: .85, idx: i });
             prev = ch;
         });
         items.push({ ch: null, pose: rest, trans: 0.8, hold: 0, idx: clean.length, end: true });
@@ -194,6 +232,17 @@ export class Avatar {
         this.seq = { items, from: this.cur, total: t, speed, onItem, onDone, fired: -1, startTime: performance.now() / 1000 };
         this.start();
     }
+    setSpeed(speed) {
+        const s = this.seq;
+        if (!s || !(speed > 0)) return;
+        const now = s.pausedAt ?? performance.now() / 1000;
+        const ratio = s.speed / speed;
+        s.startTime = now - (now - s.startTime) * ratio;
+        for (const item of s.items) { item.start *= ratio; item.end_t *= ratio; }
+        s.total *= ratio;
+        s.speed = speed;
+    }
+
     togglePlayback() {
         const s = this.seq;
         if (!s) return false;
@@ -216,10 +265,9 @@ export class Avatar {
                 const k = s.items.findIndex(it => el < it.end_t);
                 const it = s.items[k], prevPose = k === 0 ? s.from : s.items[k - 1].pose;
                 const lt = (el - it.start) * s.speed, a = Math.min(1, lt / it.trans);
-                const pose = a >= 1 ? it.pose : withChir([blendPose(prevPose[0], it.pose[0], ease(a)), blendPose(prevPose[1], it.pose[1], ease(a))],
-                    a < 0.5 ? (prevPose.chir || [1, -1]) : (it.pose.chir || [1, -1]));
+                const pose = a >= 1 ? it.pose : this.transition(prevPose, it.pose, a);
                 const holding = a >= 1 && it.ch && it.ch !== ' ';
-                if (pose !== this.cur) this.apply(pose, holding ? this.contactsFor(it.ch, it.pose) : []);
+                if (pose !== this.cur) this.apply(pose, holding ? this.contactsFor(it.ch, it.original) : []);
                 if (k !== s.fired && !it.lift) { s.fired = k; s.onItem(it, k); }
             }
         }

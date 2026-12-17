@@ -24,10 +24,28 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from src.models.gesture import SYMBOLS
 from src.pipeline.hands import to_px, hand_size
 
 LETTERS = [chr(65 + i) for i in range(26)]
 REF_DT = 1.0 / 30.0           # the smoothing weights below are defined at 30 fps
+
+
+def contextual_scores(probs, text):
+    """A weak same-type prior within a token. Strong evidence can switch type."""
+    if not text or text[-1] == " " or probs.max() >= .60:
+        return probs
+    scores = probs.copy()
+    if text[-1].isdigit():
+        scores[26:] *= 2
+    else:
+        scores[:26] *= 2
+    return scores / max(float(scores.sum()), 1e-12)
+
+
+# Known lookalikes remain correctable even when the network is overconfident.
+ALTERNATIVES = {"0": "O", "O": "0", "1": "I", "I": "1", "2": "V",
+                "V": "28", "8": "V", "7": "L", "L": "7"}
 
 
 @dataclass
@@ -55,6 +73,8 @@ class Recognizer:
     def reset(self):
         self.text = ""
         self.events = []
+        self.last_choice = None
+        self._corrected = False
         self._p = None
         self._prev_px = None
         self._prev_present = None
@@ -71,12 +91,28 @@ class Recognizer:
         self._last_hand_t = None
         self.letters = []               # [(letter, conf, frame_idx, t)]
 
+    def choices(self):
+        if self.last_choice and self.text == self.last_choice[0]:
+            return self.last_choice[1]
+        return ""
+
+    def correct(self, symbol):
+        if isinstance(symbol, str) and len(symbol) == 1 and symbol in self.choices():
+            self.text = self.text[:-1] + symbol
+            _, conf, frame, t = self.letters[-1]
+            self.letters[-1] = (symbol, conf, frame, t)
+            next(e for e in reversed(self.events) if e["type"] == "letter").update(letter=symbol, corrected=True)
+            self.last_choice = None
+            # Wait for release so the original pose cannot undo the correction.
+            self._corrected = True
+
     # ------------------------------------------------------------------ main step
     def step(self, rec: dict, probs, t: float, frame_idx: int = 0) -> dict:
         cfg = self.cfg
         out = {"letter": None, "conf": 0.0, "top3": [], "status": "no_hand",
                "text": self.text, "event": None, "motion": self._motion}
         if probs is None or not rec["present"].any():
+            self._corrected = False
             self._prev_px = None
             self._prev_t = None
             self._p = None
@@ -111,11 +147,12 @@ class Recognizer:
 
         # probability smoothing
         self._p = probs if self._p is None else a_p * probs + (1 - a_p) * self._p
-        k = int(self._p.argmax())
-        conf = float(self._p[k])
-        top = np.argsort(-self._p)[:3]
+        scores = contextual_scores(self._p, self.text) if self.symbols == SYMBOLS else self._p
+        k = int(scores.argmax())
+        conf = float(scores[k])
+        top = np.argsort(-scores)[:3]
         out.update(letter=self.symbols[k], conf=conf, motion=float(self._motion),
-                   top3=[(self.symbols[i], float(self._p[i])) for i in top])
+                   top3=[(self.symbols[i], float(scores[i])) for i in top])
 
         # candidate run
         if k == self._cand:
@@ -140,10 +177,20 @@ class Recognizer:
 
         still = self._motion < cfg.still_thr
         out["status"] = "holding" if still else "moving"
-        if (t - self._cand_t0 >= cfg.stable_s and conf >= cfg.min_conf and still
+        if self._corrected and not still:
+            self._corrected = False
+        if (not self._corrected and t - self._cand_t0 >= cfg.stable_s and conf >= cfg.min_conf and still
                 and (self._armed or k != self._committed)):
             letter = self.symbols[k]
             self.text += letter
+            if self.symbols == SYMBOLS:
+                choices = ALTERNATIVES.get(letter, "")
+                other = scores[:26] if letter.isdigit() else scores[26:]
+                if other.max() >= .1:
+                    alt = SYMBOLS[int(other.argmax()) + (0 if letter.isdigit() else 26)]
+                    if alt not in choices:
+                        choices += alt
+                self.last_choice = (self.text, choices)
             ev = {"type": "letter", "letter": letter, "conf": float(self._best[0] if self._best[1] >= 0 else conf),
                   "frame": int(self._best[1] if self._best[1] >= 0 else frame_idx), "t": float(t)}
             self.letters.append((letter, ev["conf"], ev["frame"], t))

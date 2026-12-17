@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISL · Blind frame review</title>
+<style>
+body{font:16px system-ui;background:#112026;color:#f5f1e7;margin:2rem auto;max-width:48rem;padding:0 1rem}
+h1{font:2rem Georgia}header,footer{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+img{display:block;object-fit:contain;background:#091419;width:100%;height:42vh}
+button{font:inherit;padding:.55rem;background:#21373e;border:1px solid #507177;color:inherit;border-radius:.5rem;cursor:pointer}
+button:hover,button[aria-pressed=true],#save{background:#81dbce;color:#10252b}button:disabled{opacity:.45;cursor:default}
+#keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(42px,1fr));gap:.35rem;margin:1rem 0}
+#keys button:nth-last-child(-n+2){grid-column:span 3}progress{width:100%;accent-color:#81dbce}
+</style>
+<header><h1>Blind frame review</h1><span id="position"></span></header>
+<progress></progress>
+<p>Identify the visible ISL letter. Use ? for an unclear pose or transition and – for no sign. Use the arrow keys to revisit a frame. Work independently.</p>
+<img alt="Frame to review">
+<div id="keys"></div>
+<footer><button id="prev">← Back</button><span id="status" aria-live="polite"></span><button id="next">Next →</button><button id="save">Export labels</button></footer>
+<script>
+const batch = '__BATCH__', size = __COUNT__, labels = Array(size).fill('');
+const el = id => document.getElementById(id);
+let index = 0;
+function show() {
+    const done = labels.filter(Boolean).length;
+    document.querySelector('progress').value = done / size;
+    document.querySelector('img').src = index + '.png';
+    el('position').textContent = 'Frame ' + (index + 1) + ' / ' + size;
+    el('status').textContent = done + ' reviewed';
+    el('save').disabled = done !== size;
+    el('prev').disabled = index === 0;
+    el('next').disabled = index === size - 1;
+    for (const b of el('keys').children) b.setAttribute('aria-pressed', labels[index] === b.value);
+}
+function select(key) {
+    labels[index] = key;
+    if (index < size - 1) index++;
+    show();
+}
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ?-';
+for (const k of alphabet) {
+    const b = document.createElement('button');
+    b.value = k;
+    b.textContent = k === '?' ? '? Unclear' : k === '-' ? '– No sign' : k;
+    b.onclick = () => select(k);
+    el('keys').append(b);
+}
+el('prev').onclick = () => { index--; show(); };
+el('next').onclick = () => { index++; show(); };
+document.onkeydown = e => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowLeft') el('prev').click();
+    if (e.key === 'ArrowRight') el('next').click();
+    if (e.key.length === 1 && alphabet.includes(e.key.toUpperCase())) select(e.key.toUpperCase());
+};
+el('save').onclick = () => {
+    const a = document.createElement('a');
+    a.download = batch + '-labels.json';
+    a.href = 'data:application/json,' + encodeURIComponent(JSON.stringify({batch, labels: labels.join('')}));
+    a.click();
+};
+show();
+</script>
+</html>

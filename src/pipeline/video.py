@@ -91,7 +91,7 @@ def analyze_static(path, tracker, clf, out_dir, cfg: HoldConfig = None, write_vi
             if write_video:
                 wr, wr_name = _writer(out_dir, fps, (W, H))
         rec = tracker(frame, flip=flip)
-        if clf.mode == 'digits':
+        if clf.mode in ('digits', 'auto'):
             frame = cv2.flip(frame, 1) if flip else frame
             rec = retry_digit(frame, tracker, rec)
         probs = clf.predict(rec, frame) if clf.mode == 'digits' else clf.predict(rec)

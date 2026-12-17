@@ -8,7 +8,7 @@ Web back end for the ISL fingerspelling demo (Starlette + uvicorn).
 
 Endpoints
   GET  /                      single-page app (app/static/index.html)
-  WS   /ws/live?mode=static|enhanced|digits|continuous
+  WS   /ws/live?mode=static|enhanced|auto|digits|continuous
                               webcam frames in (binary JPEG), recognition state out (JSON)
   POST /api/video             upload a video (multipart: file, mode) -> {job}
   GET  /api/job/{id}          progress / result of an upload job
@@ -48,6 +48,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from src.pipeline.hands import HandTracker, retry_digit  # noqa: E402
 from src.pipeline.classifier import StaticClassifier, HeldClassifier  # noqa: E402
+from src.models.gesture import SYMBOLS
 from src.pipeline.hold import Recognizer  # noqa: E402
 from src.pipeline.video import analyze_static  # noqa: E402
 
@@ -156,6 +157,8 @@ def _process_rec(rec, rcg, session, mode, t, n, frame=None):
         clf = eng.classifier(mode)
         probs = clf.predict(rec, frame) if mode == "digits" else clf.predict(rec)
         out = rcg.step(rec, probs, t, n)
+        if mode == "auto":
+            out["choices"] = rcg.choices()
     out["hands"] = hands
     out["ms"] = round((time.time() - t0) * 1000, 1)
     out["mode"] = mode
@@ -167,8 +170,8 @@ def _process_live(frame, rcg, session, mode, t, n):
     """JPEG fallback path: detect hands on the server, then recognise."""
     eng = Engine.load()
     t0 = time.time()
-    rec = (eng.tracker if mode in ("continuous", "digits") else eng.tracker_static)(frame)
-    if mode == "digits":
+    rec = (eng.tracker if mode in ("continuous", "digits", "auto") else eng.tracker_static)(frame)
+    if mode in ("digits", "auto"):
         rec = retry_digit(frame, eng.tracker, rec)
     out = _process_rec(rec, rcg, session, mode, t, n, frame)
     out["ms"] = round((time.time() - t0) * 1000, 1)
@@ -178,7 +181,7 @@ def _process_live(frame, rcg, session, mode, t, n):
 async def ws_live(ws: WebSocket):
     await ws.accept()
     mode = ws.query_params.get("mode", "static")
-    if mode not in ("static", "digits", "enhanced", "continuous"):
+    if mode not in ("static", "digits", "enhanced", "auto", "continuous"):
         await ws.close(code=1008)
         return
     session = None
@@ -190,7 +193,7 @@ async def ws_live(ws: WebSocket):
             return
         from src.pipeline.continuous import ContinuousSession
         session = ContinuousSession(model, commit_lag=8)
-    rcg = Recognizer(symbols="0123456789" if mode == "digits" else "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    rcg = Recognizer(symbols=SYMBOLS if mode == "auto" else (SYMBOLS[26:] if mode == "digits" else SYMBOLS[:26]))
     t0, n = time.time(), 0
     try:
         while True:
@@ -216,6 +219,8 @@ async def ws_live(ws: WebSocket):
                 target = session if session is not None else rcg
                 if cmd == "reset":
                     target.reset()
+                elif cmd == "correct" and mode == "auto" and data.get("text") == rcg.text:
+                    rcg.correct(data.get("symbol"))
                 elif cmd == "space":
                     target.text += " "
                 elif cmd == "backspace":
@@ -248,7 +253,7 @@ def _run_job(job_id: str, path: Path, mode: str):
                 raise RuntimeError(f"continuous model unavailable ({Engine.cont_error})")
             res = analyze_continuous(path, eng.tracker, out, model=model, progress_cb=cb, beam=mode == 'beam')
         else:
-            tracker = eng.tracker if mode == "digits" else eng.tracker_static
+            tracker = eng.tracker if mode in ("digits", "auto") else eng.tracker_static
             res = analyze_static(path, tracker, eng.classifier(mode), out, progress_cb=cb)
         res["video"] = f"/jobs/{job_id}/{path.name}"
         res["base"] = f"/jobs/{job_id}/"
@@ -263,7 +268,7 @@ async def upload_video(request: Request):
     up, mode = form.get("file"), form.get("mode", "static")
     if up is None or not hasattr(up, "read"):
         return err("no file")
-    if mode not in ("static", "continuous", "enhanced", "digits", "beam"):
+    if mode not in ("static", "continuous", "enhanced", "digits", "auto", "beam"):
         return err("unsupported recognition mode")
     ext = Path(up.filename or "video.mp4").suffix.lower()
     if ext not in VIDEO_EXT:

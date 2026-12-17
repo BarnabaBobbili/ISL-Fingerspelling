@@ -71,7 +71,7 @@ export class Live {
                 this.state = d; this.inFlight = Math.max(0, this.inFlight - 1); this.busy = false;
                 if (!this.tracker) this.hands = d.hands || [];
                 const sent = this.sentAt.get(d.seq); if (sent !== undefined) { this.rtt = 0.8 * this.rtt + 0.2 * (performance.now() - sent) || (performance.now() - sent); this.sentAt.delete(d.seq); }
-                this.onText && this.onText(d.text || '', d.tentative || '');
+                this.onText && this.onText(d.text || '', d.tentative || '', d.choices || '');
                 this.frames++;
                 const now = performance.now();
                 if (now - this.t0 > 1000) { this.fps = this.frames * 1000 / (now - this.t0); this.frames = 0; this.t0 = now; }
@@ -125,7 +125,7 @@ export class Live {
         this.grab.toBlob(b => b && b.arrayBuffer().then(buf => socket.readyState === 1 && socket.send(buf)), 'image/jpeg', 0.82);
     }
 
-    cmd(name) { this.ws && this.ws.readyState === 1 && this.ws.send(JSON.stringify({ cmd: name })); }
+    cmd(name, args = {}) { this.ws && this.ws.readyState === 1 && this.ws.send(JSON.stringify({ cmd: name, ...args })); }
 
     draw(socket) {
         if (!this.running || socket !== this.ws) return;
